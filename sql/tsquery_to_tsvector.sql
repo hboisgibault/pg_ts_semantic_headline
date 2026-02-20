@@ -30,11 +30,14 @@ BEGIN
     input_text := regexp_replace(input_text, '\(|\)', '', 'g');
 
     RETURN QUERY 
-    -- ts_filter + setweight is used to remove dummy lexeme from TSVector
-    -- Set everything to weight A, set dummy word to D, filter for A, remove weights
-    (SELECT setweight(ts_filter(setweight(setweight(phrase_vec, 'A'), 
-                                          'D',
-                                          ARRAY['xdummywordx']), 
+    -- ts_filter + setweight is used to remove both dummy lexemes and extra lexemes
+    -- produced by Hunspell dictionaries (which can generate multiple lexemes for a
+    -- single word, e.g. 'enfant' -> 'enfant','enfer'). We keep only lexemes that 
+    -- were originally present in the query phrase.
+    -- Set everything to weight D, set query lexemes to A, filter for A, remove weights
+    (SELECT setweight(ts_filter(setweight(setweight(phrase_vec, 'D'), 
+                                          'A',
+                                          query_lexemes), 
                                 '{a}'), 
                       'D') AS phrase_vector, 
             split_query AS phrase_query
@@ -45,7 +48,9 @@ BEGIN
                                                                array_agg(REPEAT(' xdummywordx ', g[1]::SMALLINT - 1)))
                                -- regexp for all of the <n> terms in a phrase segment
                                FROM regexp_matches(split_query, '<(\d+)>', 'g') AS matches(g))) as phrase_vec,
-                  split_query::TSQUERY
+                  split_query::TSQUERY,
+                  -- Extract the original query lexemes from the split_query text
+                  ARRAY(SELECT m[1] FROM regexp_matches(split_query, '''(\w+)''', 'g') AS m) as query_lexemes
            -- Splits Query as Text into a collection of phrases delimiter by AND/OR symbols
            FROM (SELECT regexp_split_to_table(input_text, '\&|\|') AS split_query) AS terms) AS termvec);
 END;
